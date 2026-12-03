@@ -1,14 +1,70 @@
+const CACHE_PREFIX = 'luma-web-f5e2df5e-';
+const CACHE = CACHE_PREFIX + '538843fcca1dadeb';
+const ASSETS = ["./.nojekyll","./_expo/static/js/web/App-e9e74d462f450adc23c120d89a751bc3.js","./_expo/static/js/web/index-94de73722507c2fbf7194a90e319a9b1.js","./apple-touch-icon.png","./assets/assets/editorial-catalog.0d2f152c6bf2ae7f4cd645e58267ab57.luma","./assets/node_modules/@expo-google-fonts/nunito/400Regular/Nunito_400Regular.f04f0e9ff969fd52a75deade3a9761cd.ttf","./assets/node_modules/@expo-google-fonts/nunito/600SemiBold/Nunito_600SemiBold.b1364260246b29fd9393a1a071f3af61.ttf","./assets/node_modules/@expo-google-fonts/nunito/700Bold/Nunito_700Bold.c133c0b8cd169e7798d0cd239477cf32.ttf","./assets/node_modules/@expo-google-fonts/nunito/800ExtraBold/Nunito_800ExtraBold.2b1bb82750274fc2d1043bf3891cb531.ttf","./assets/node_modules/@expo-google-fonts/nunito/900Black/Nunito_900Black.3ffae19d12dc67269f5cdd8d7a0aaeaf.ttf","./audio-pilot/blue-sky.wav","./audio-pilot/boiling-altitude.wav","./audio-pilot/buoyancy-question.wav","./audio-pilot/metal-feels-colder.wav","./audio-pilot/onion-tears.wav","./favicon.ico","./icon-192.png","./icon-512.png","./index.html","./manifest.json","./metadata.json"];
+/* global CACHE, CACHE_PREFIX, ASSETS */
+let download;
 
-const CACHE = 'luma-web-e0befaef4694b10a';
-const ASSETS = ["./.nojekyll","./_expo/static/js/web/App-e418a183c9247cb223fb88cca343e612.js","./_expo/static/js/web/index-a8f15b3142085b6b82c8070c0b9b1087.js","./apple-touch-icon.png","./assets/assets/editorial-catalog.0d2f152c6bf2ae7f4cd645e58267ab57.luma","./assets/node_modules/@expo-google-fonts/nunito/400Regular/Nunito_400Regular.f04f0e9ff969fd52a75deade3a9761cd.ttf","./assets/node_modules/@expo-google-fonts/nunito/600SemiBold/Nunito_600SemiBold.b1364260246b29fd9393a1a071f3af61.ttf","./assets/node_modules/@expo-google-fonts/nunito/700Bold/Nunito_700Bold.c133c0b8cd169e7798d0cd239477cf32.ttf","./assets/node_modules/@expo-google-fonts/nunito/800ExtraBold/Nunito_800ExtraBold.2b1bb82750274fc2d1043bf3891cb531.ttf","./assets/node_modules/@expo-google-fonts/nunito/900Black/Nunito_900Black.3ffae19d12dc67269f5cdd8d7a0aaeaf.ttf","./audio-pilot/blue-sky.wav","./audio-pilot/boiling-altitude.wav","./audio-pilot/buoyancy-question.wav","./audio-pilot/metal-feels-colder.wav","./audio-pilot/onion-tears.wav","./favicon.ico","./icon-192.png","./icon-512.png","./index.html","./manifest.json","./metadata.json"];
-self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)));
-});
+async function report(status, completed, reason) {
+  const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  for (const client of clients) client.postMessage({ type: 'LUMA_OFFLINE_STATUS', scope: self.registration.scope, status, completed, total: ASSETS.length, reason });
+}
+
+async function inspectCache() {
+  const cache = await caches.open(CACHE);
+  const entries = await Promise.all(ASSETS.map(path => cache.match(new URL(path, self.registration.scope))));
+  const completed = entries.filter(Boolean).length;
+  await report(completed === ASSETS.length ? 'ready' : 'incomplete', completed);
+}
+
+function prepareOffline() {
+  if (download) return download;
+  download = (async () => {
+    let completed = 0;
+    try {
+      const cache = await caches.open(CACHE);
+      await report('downloading', completed);
+      for (const path of ASSETS) {
+        const url = new URL(path, self.registration.scope);
+        if (!(await cache.match(url))) {
+          const abort = new AbortController();
+          const timeout = setTimeout(() => abort.abort(), 45000);
+          try {
+            const response = await fetch(url, { cache: 'reload', signal: abort.signal });
+            if (!response.ok || response.status === 206) throw new Error('Offline asset unavailable');
+            await cache.put(url, response);
+          } finally { clearTimeout(timeout); }
+        }
+        completed += 1;
+        await report('downloading', completed);
+      }
+      await report('ready', completed);
+    } catch (error) {
+      await report('error', completed, error.name === 'QuotaExceededError' ? 'quota' : 'network');
+      throw error;
+    }
+  })().finally(() => { download = undefined; });
+  return download;
+}
+
+self.addEventListener('install', event => { event.waitUntil(prepareOffline()); });
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(
-    keys.filter(key => key.startsWith('luma-web-') && key !== CACHE).map(key => caches.delete(key))
-  )));
+  event.waitUntil((async () => {
+    // Keep older caches while another app window may still need its assets.
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (clients.length <= 1) {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE).map(key => caches.delete(key)));
+    }
+    await self.clients.claim();
+    await inspectCache();
+  })());
 });
+self.addEventListener('message', event => {
+  if (event.data?.type === 'LUMA_OFFLINE_STATUS') event.waitUntil(inspectCache());
+  if (event.data?.type === 'LUMA_DOWNLOAD_OFFLINE') event.waitUntil(prepareOffline().catch(() => undefined));
+  if (event.data?.type === 'LUMA_ACTIVATE_UPDATE') event.waitUntil(self.skipWaiting());
+});
+
 async function cachedResponse(request, response) {
   const range = request.headers.get('range');
   if (!range) return response;
@@ -34,7 +90,7 @@ self.addEventListener('fetch', event => {
     if (event.request.mode === 'navigate') {
       return (await cache.match(new URL('./index.html', self.registration.scope))) || fetch(event.request);
     }
-    const cached = await cache.match(event.request);
+    const cached = (await cache.match(event.request)) || (await caches.match(event.request));
     return cached ? cachedResponse(event.request, cached) : fetch(event.request);
   }));
 });

@@ -33,12 +33,12 @@
     <script>
       if ('serviceWorker' in navigator && window.isSecureContext) {
         window.addEventListener('load', function () {
-          navigator.serviceWorker.register('./sw.js').catch(function (error) {
+          navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(function (error) {
             console.warn('LUMA offline cache unavailable', error);
           });
         });
       }
     </script>
-  <script src="/luma-web/_expo/static/js/web/index-a8f15b3142085b6b82c8070c0b9b1087.js" defer></script>
+  <script src="/luma-web/_expo/static/js/web/index-94de73722507c2fbf7194a90e319a9b1.js" defer></script>
 </body>
 </html>
